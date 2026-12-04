@@ -38,7 +38,7 @@ flowchart LR
     subgraph Browser
         UI[React SPA<br/>Vite + Tailwind]
     end
-    subgraph Railway service
+    subgraph railway["Railway web service"]
         GU[Gunicorn] --> DJ[Django + DRF]
         DJ --> WN[WhiteNoise<br/>static + SPA build]
         DJ --> AI[changes/ai_service.py<br/>OpenAI Structured Outputs]
@@ -75,16 +75,87 @@ erDiagram
     Alert ||--o{ AlertRead : read_by
     User ||--o{ AlertRead : reads
 
-    Organisation { int id PK; string name; string slug; string primary_colour; string logo_initials }
-    User { int id PK; string email; string full_name; int organisation_id FK; string role }
-    Project { int id PK; int organisation_id FK; string name; text description }
-    DocumentVersion { int id PK; int project_id FK; int version_number; string original_filename; bytes original_file; text extracted_content; int uploaded_by FK }
-    Comparison { int id PK; int project_id FK; int old_document_id FK; int new_document_id FK; string status; text error_message; int retry_count; string model_name; int input_tokens; int output_tokens }
-    Change { int id PK; int comparison_id FK; string field_name; text old_value; text new_value; text old_evidence; text new_evidence; text suggested_action; string status; bool evidence_verified }
-    DepartmentImpact { int id PK; int change_id FK; string department; text impact_description; text suggested_action; bool is_inferred; bool is_uncertain }
-    ReviewDecision { int id PK; int change_id FK; int reviewed_by FK; string decision; text comment }
-    Alert { int id PK; int change_id FK; int organisation_id FK; string department; text message }
-    AlertRead { int id PK; int alert_id FK; int user_id FK }
+    Organisation {
+        int id PK
+        string name
+        string slug
+        string primary_colour
+        string logo_initials
+    }
+    User {
+        int id PK
+        string email
+        string full_name
+        int organisation_id FK
+        string role
+    }
+    Project {
+        int id PK
+        int organisation_id FK
+        string name
+        text description
+    }
+    DocumentVersion {
+        int id PK
+        int project_id FK
+        int version_number
+        string original_filename
+        bytes original_file
+        text extracted_content
+        int uploaded_by FK
+    }
+    Comparison {
+        int id PK
+        int project_id FK
+        int old_document_id FK
+        int new_document_id FK
+        string status
+        text error_message
+        int retry_count
+        string model_name
+        int input_tokens
+        int output_tokens
+    }
+    Change {
+        int id PK
+        int comparison_id FK
+        string field_name
+        text old_value
+        text new_value
+        text old_evidence
+        text new_evidence
+        text suggested_action
+        string status
+        bool evidence_verified
+    }
+    DepartmentImpact {
+        int id PK
+        int change_id FK
+        string department
+        text impact_description
+        text suggested_action
+        bool is_inferred
+        bool is_uncertain
+    }
+    ReviewDecision {
+        int id PK
+        int change_id FK
+        int reviewed_by FK
+        string decision
+        text comment
+    }
+    Alert {
+        int id PK
+        int change_id FK
+        int organisation_id FK
+        string department
+        text message
+    }
+    AlertRead {
+        int id PK
+        int alert_id FK
+        int user_id FK
+    }
 ```
 
 Key constraints: `(project, version_number)` unique; one non-failed `Comparison` per `(old_document, new_document)` pair; `ReviewDecision.change` is one-to-one; `(change, department)` unique on `Alert` and `DepartmentImpact`; `(alert, user)` unique on `AlertRead`.
@@ -134,6 +205,9 @@ Open http://localhost:5173 and log in with a demo account (below).
 | `MAX_UPLOAD_BYTES`, `MAX_EXTRACTED_CHARS` | Upload and extracted-text limits |
 | `JWT_ACCESS_MINUTES`, `JWT_REFRESH_DAYS` | Token lifetimes |
 | `VITE_API_BASE_URL` | Frontend build-time API base, default `/api` (same origin) |
+| `RAILWAY_PUBLIC_DOMAIN` | Set by Railway; automatically added to allowed hosts and CSRF trusted origins |
+
+Values in a local `.env` may be quoted (python-dotenv strips the quotes). Railway variables and Docker `--env-file` entries take the raw value, so leave the quotes out there.
 
 ### Demo accounts
 
@@ -274,18 +348,55 @@ Pricing of $0.15 / $0.60 per million input/output tokens for `gpt-4o-mini` is **
 
 ## Railway deployment
 
-The repository contains a multi-stage `Dockerfile` (Node builds the SPA, Python image runs Gunicorn and serves the build with WhiteNoise) and `railway.json` (Dockerfile builder, health check `/api/health/`).
+The repository contains a multi-stage `Dockerfile` (Node builds the SPA, a Python image runs Gunicorn and serves the build with WhiteNoise) and `railway.json` (Dockerfile builder, health check on `/api/health/`). The whole deployment is one Railway **web service** plus one Railway **PostgreSQL** service.
 
-1. Create a Railway project and add a **PostgreSQL** service. Railway sets `DATABASE_URL` on linked services.
-2. Add a service from this GitHub repository (root directory `/`). Railway detects `railway.json` and builds the Dockerfile.
-3. Set variables on the web service: `DJANGO_SECRET_KEY`, `DJANGO_DEBUG=false`, `DJANGO_ALLOWED_HOSTS=<service>.up.railway.app`, `CSRF_TRUSTED_ORIGINS=https://<service>.up.railway.app`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_TIMEOUT_SECONDS`, `DEMO_PASSWORD`, and `DATABASE_URL` as a reference to the PostgreSQL service if it is not linked automatically.
-4. Generate a public domain for the service. Migrations run automatically on every container start.
-5. Seed the demo data once: `railway run python manage.py seed_demo` (from `backend/`), or open a shell on the service.
-6. Verify `https://<service>.up.railway.app/api/health/` returns `{"status":"ok","database":"ok"}` and log in.
+Pre-deployment verification already done: `docker build` succeeds, and the resulting container, pointed at the Railway database, returns a healthy `/api/health/`, serves the React app, hashed assets and admin static files, accepts Railway's `healthcheck.railway.app` host and the public domain, rejects unknown hosts with 400, runs migrations on start and logs users in.
 
-Uploaded files live in PostgreSQL, so the ephemeral container filesystem is not a problem. Files are never served publicly; only extracted text is returned to authenticated members of the owning organisation. CORS is not required because the SPA and API share one origin; if you host the frontend separately, set `VITE_API_BASE_URL` at build time and `CORS_ALLOWED_ORIGINS` on the backend.
+### Variables for the web service
 
-Deployment status for this submission: the Railway **PostgreSQL** service is provisioned, migrated and seeded (the application was verified end to end against it, including a real OpenAI comparison). The **web service** deployment is still pending: no Railway CLI or project access was available in the development environment, so the Docker build and the steps above have not yet been executed on Railway.
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | Reference to the PostgreSQL service: `${{Postgres.DATABASE_URL}}` (use your database service's name) |
+| `DJANGO_SECRET_KEY` | Long random string, e.g. `python3 -c "import secrets; print(secrets.token_urlsafe(50))"` |
+| `DJANGO_DEBUG` | `false` |
+| `OPENAI_API_KEY` | Your key, unquoted |
+| `OPENAI_MODEL` | `gpt-4o-mini` |
+| `OPENAI_TIMEOUT_SECONDS` | `30` |
+| `DEMO_PASSWORD` | Only needed if you run `seed_demo` inside the container |
+
+Railway sets `RAILWAY_PUBLIC_DOMAIN` and `PORT` itself. The app trusts that domain and `healthcheck.railway.app` automatically, so `DJANGO_ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` only need values if you attach a custom domain. Railway variables (and Docker `--env-file`) take raw values: do not wrap them in quotes as you would in a local `.env`.
+
+### Option A: deploy from GitHub (recommended, auto-deploys on push)
+
+1. Push this repository to GitHub.
+2. In the Railway project that already holds the PostgreSQL service: **New → GitHub Repo**, select the repository, root directory `/`. Railway picks up `railway.json` and builds the Dockerfile.
+3. Add the variables above (Variables tab → "Add Reference" for `DATABASE_URL`).
+4. **Settings → Networking → Generate Domain**. Wait for the deployment to turn green (the health check must pass).
+5. Open `https://<domain>/api/health/` → `{"status":"ok","database":"ok"}`, then log in at `https://<domain>/`.
+
+### Option B: deploy from this directory with the Railway CLI
+
+```bash
+brew install railway            # or: npm i -g @railway/cli
+railway login                   # one-time browser login
+railway link                    # choose the project that holds the PostgreSQL service
+railway add --service web       # create the web service (or create "Empty Service" in the dashboard)
+railway service web             # make it the linked service for the commands below
+railway variables --set "DJANGO_SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(50))')" \
+  --set DJANGO_DEBUG=false --set OPENAI_MODEL=gpt-4o-mini --set OPENAI_TIMEOUT_SECONDS=30 \
+  --set 'DATABASE_URL=${{Postgres.DATABASE_URL}}' --set OPENAI_API_KEY=<your-key>
+railway up                      # uploads the directory, builds the Dockerfile on Railway, deploys
+railway domain                  # generates the public domain
+```
+
+### Seeding and operations
+
+- The database for this submission is already migrated and seeded. To re-seed from your machine, point `DATABASE_URL` at Railway's **public** URL (private `*.railway.internal` hosts are only reachable inside Railway): `DATABASE_URL=<DATABASE_PUBLIC_URL> python manage.py seed_demo`. Alternatively open a shell in the deployed container (`railway ssh`) and run `python manage.py seed_demo` there.
+- Migrations run automatically on every container start (`Dockerfile` CMD), so a redeploy after adding a migration is enough.
+- Uploaded files live in PostgreSQL, so the ephemeral container filesystem is not a problem. Files are never served publicly; only extracted text is returned to authenticated members of the owning organisation.
+- CORS is not required because the SPA and API share one origin. If you host the frontend separately, set `VITE_API_BASE_URL` at build time and `CORS_ALLOWED_ORIGINS` on the backend.
+
+Deployment status for this submission: the Railway **PostgreSQL** service is provisioned, migrated and seeded, and the production Docker image was built and verified locally against it (including a real OpenAI comparison through the API). The Railway **web service** has not been created yet; it needs a `railway login` or a GitHub connection from the project owner.
 
 ## Known limitations
 

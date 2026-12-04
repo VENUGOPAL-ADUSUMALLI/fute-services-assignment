@@ -85,7 +85,7 @@ Test: `test_valid_ai_output_is_persisted_and_evidence_verified` (includes a fabr
 
 1. `GET /api/health/` – 503 means the database is unreachable: check `DATABASE_URL` and the PostgreSQL service.
 2. Railway build logs – Node build errors appear in stage 1, pip errors in stage 2 of the `Dockerfile`.
-3. Container start logs – `migrate` runs first; a migration error stops Gunicorn. `DisallowedHost` means `DJANGO_ALLOWED_HOSTS` is wrong; CSRF errors on the admin mean `CSRF_TRUSTED_ORIGINS` is missing.
+3. Container start logs – `migrate` runs first; a migration error stops Gunicorn. `DisallowedHost` means the request's host is not trusted: Railway's own domain and `healthcheck.railway.app` are trusted automatically via `RAILWAY_PUBLIC_DOMAIN`, custom domains go in `DJANGO_ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS`. A database URL error at start-up usually means a quoted value was pasted into Railway variables.
 4. Comparison failures – `error_message` on the comparison carries the category (`[auth]`, `[timeout]`, `[rate_limit]`, `[config]`); the server log has the detail without the key.
 5. Blank page – the frontend build is missing from the image (`frontend/dist`); the SPA view returns a plain-text explanation.
 6. Local reproduction: `docker build -t pcd . && docker run -p 8000:8000 -e DATABASE_URL=... pcd`.
