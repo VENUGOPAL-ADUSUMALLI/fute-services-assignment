@@ -4,6 +4,8 @@ A small multi-tenant B2B web application for fictional real-estate developers. A
 
 Built for the Futé Services Full-Stack AI Developer practical assessment.
 
+**Live demo:** https://fute-services-assignment-production.up.railway.app (demo accounts below; the password is shared separately, never committed).
+
 ## Business problem
 
 Project briefs change constantly (facade materials, areas, launch dates). Those changes silently invalidate brochures, sales scripts and price lists. Project Change Desk makes every change explicit, evidence-backed, reviewed by a human, and pushed to the departments it affects. AI proposes; people approve. AI can never approve a change.
@@ -404,7 +406,7 @@ railway service logs                       # if the health check fails, read the
 - Uploaded files live in PostgreSQL, so the ephemeral container filesystem is not a problem. Files are never served publicly; only extracted text is returned to authenticated members of the owning organisation.
 - CORS is not required because the SPA and API share one origin. If you host the frontend separately, set `VITE_API_BASE_URL` at build time and `CORS_ALLOWED_ORIGINS` on the backend.
 
-Deployment status for this submission: the Railway **PostgreSQL** service is provisioned, migrated and seeded, and the production Docker image was built and verified locally against it (including a real OpenAI comparison through the API). The Railway **web service** has not been created yet; it needs a `railway login` or a GitHub connection from the project owner.
+Deployment status for this submission: **deployed and verified** at https://fute-services-assignment-production.up.railway.app (Railway web service built from this repository's Dockerfile on every push to `main`, plus Railway PostgreSQL). Verified on the live URL: health check, React app and static assets, unauthenticated requests rejected, login, document upload, a real OpenAI comparison (three evidence-verified changes), approval with Marketing alert, rejection, and duplicate-approval prevention. The verification data was removed afterwards so the Alpha demo flow starts from an empty project.
 
 ## Known limitations
 
