@@ -33,8 +33,11 @@ def workflow_error_response(exc):
 
 
 class ProjectComparisonsView(APIView):
+    """Designers and reviewers read comparison history; only designers run a new comparison.
+    Marketing and Sales never see pending changes here, only approved ones via the feed."""
+
     def get_permissions(self):
-        return [IsDesigner()] if self.request.method == "POST" else [IsOrganisationMember()]
+        return [IsDesigner()] if self.request.method == "POST" else [IsDesignerOrReviewer()]
 
     def get(self, request, project_id):
         project = get_project_for_user(request.user, project_id)
@@ -60,7 +63,7 @@ class ProjectComparisonsView(APIView):
 
 
 class ComparisonDetailView(APIView):
-    permission_classes = [IsOrganisationMember]
+    permission_classes = [IsDesignerOrReviewer]  # includes pending changes, so not for Marketing/Sales
 
     def get(self, request, pk):
         qs = comparisons_for_user(request.user).prefetch_related("changes__impacts", "changes__decision__reviewed_by")
@@ -97,6 +100,8 @@ class ChangeListView(APIView):
                 return Response({"detail": f"Invalid status. Use one of {ChangeStatus.values}."}, status=400)
             qs = qs.filter(status=status_filter)
         if project_id := request.query_params.get("project"):
+            if not project_id.isdigit():
+                return Response({"detail": "Invalid project. Use a numeric project ID."}, status=400)
             qs = qs.filter(comparison__project_id=project_id)
         counts = changes_for_user(request.user).aggregate(
             pending=Count("id", filter=Q(status=ChangeStatus.PENDING)),
@@ -114,6 +119,8 @@ class ApprovedChangeFeedView(APIView):
     def get(self, request):
         qs = changes_for_user(request.user).filter(status=ChangeStatus.APPROVED)
         if project_id := request.query_params.get("project"):
+            if not project_id.isdigit():
+                return Response({"detail": "Invalid project. Use a numeric project ID."}, status=400)
             qs = qs.filter(comparison__project_id=project_id)
         return Response(ChangeSerializer(qs.order_by("-decision__created_at"), many=True).data)
 

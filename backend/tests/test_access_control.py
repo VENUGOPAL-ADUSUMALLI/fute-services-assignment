@@ -84,3 +84,15 @@ def test_me_endpoint_never_exposes_role_changes(api, alpha_marketing):
         assert method("/api/auth/me/", {"role": "REVIEWER"}).status_code == 405
     alpha_marketing.refresh_from_db()
     assert alpha_marketing.role == "MARKETING"
+
+
+def test_department_users_cannot_read_comparisons_or_documents(api, alpha_marketing, pending_change):
+    """Comparison and document endpoints include pending changes and raw briefs: designers and reviewers only."""
+    client = api(alpha_marketing)
+    project_id = pending_change.comparison.project_id
+    assert client.get(f"/api/comparisons/{pending_change.comparison_id}/").status_code == 403
+    assert client.get(f"/api/projects/{project_id}/comparisons/").status_code == 403
+    assert client.get(f"/api/projects/{project_id}/documents/").status_code == 403
+    # what Marketing legitimately needs still works
+    assert client.get("/api/projects/").status_code == 200
+    assert client.get("/api/changes/approved/").status_code == 200

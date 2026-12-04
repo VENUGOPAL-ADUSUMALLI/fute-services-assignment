@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from changes.ai_service import AIComparisonError, AIResult
 from changes.evidence import evidence_supported, verify_change
-from changes.models import Comparison
+from changes.models import Comparison, ComparisonStatus
 from changes.schemas import AffectedDepartment, ComparisonResult, DetectedChange
 from documents.models import DocumentVersion
 
@@ -140,3 +140,36 @@ def test_evidence_normalisation_is_conservative():
     added = DetectedChange(field_name="Pool", old_value=None, new_value="25 m", old_evidence=None,
                            new_evidence="Pool: 25 m.", suggested_action="", affected_departments=[])
     assert verify_change(added, "no pool here", "Pool: 25 m.") == (True, "")
+
+
+def test_retry_is_refused_when_a_newer_comparison_exists(api, alpha_designer, alpha_docs):
+    """A failed row does not block a fresh comparison; retrying the stale failed row must be a 409, not a 500."""
+    v1, v2 = alpha_docs
+    failed = Comparison.objects.create(
+        project=v1.project, old_document=v1, new_document=v2, created_by=alpha_designer,
+        status=ComparisonStatus.FAILED, error_message="[timeout] The AI request timed out.",
+    )
+    newer = Comparison.objects.create(
+        project=v1.project, old_document=v1, new_document=v2, created_by=alpha_designer,
+        status=ComparisonStatus.COMPLETED, model_name="test",
+    )
+    response = api(alpha_designer).post(f"/api/comparisons/{failed.id}/retry/")
+    assert response.status_code == 409 and f"#{newer.id}" in response.data["detail"]
+
+
+def test_claimed_value_must_appear_in_quoted_evidence():
+    """A real sentence quoted as evidence for an invented value is still a hallucination."""
+    old_text, new_text = "Entrance facade: limestone.", "Entrance facade: terracotta."
+    fabricated = DetectedChange(
+        field_name="Entrance facade", old_value="marble", new_value="glass",
+        old_evidence=old_text, new_evidence=new_text, suggested_action="", affected_departments=[],
+    )
+    verified, note = verify_change(fabricated, old_text, new_text)
+    assert verified is False and "old value does not appear" in note and "new value does not appear" in note
+    # formatting differences in the value are tolerated: case, commas, spacing
+    genuine = DetectedChange(
+        field_name="Clubhouse area", old_value="1200 SQM", new_value="1,350 sqm",
+        old_evidence="Clubhouse area: 1,200 sqm.", new_evidence="Clubhouse area: 1,350 sqm.",
+        suggested_action="", affected_departments=[],
+    )
+    assert verify_change(genuine, "Clubhouse area: 1,200 sqm.", "Clubhouse area: 1,350 sqm.") == (True, "")

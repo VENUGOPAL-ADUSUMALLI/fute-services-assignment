@@ -58,15 +58,18 @@ def run_comparison(comparison):
       2. (no transaction) call OpenAI with a bounded timeout
       3. persist changes + COMPLETED, or FAILED with a safe error message
     """
-    with transaction.atomic():
-        locked = Comparison.objects.select_for_update().get(pk=comparison.pk)
-        if locked.status == ComparisonStatus.PROCESSING:
-            raise WorkflowError("This comparison is already being processed.", 409)
-        if locked.status == ComparisonStatus.COMPLETED:
-            raise WorkflowError("This comparison has already completed.", 409)
-        locked.status = ComparisonStatus.PROCESSING
-        locked.error_message = ""
-        locked.save(update_fields=["status", "error_message", "updated_at"])
+    try:
+        with transaction.atomic():
+            locked = Comparison.objects.select_for_update().get(pk=comparison.pk)
+            if locked.status == ComparisonStatus.PROCESSING:
+                raise WorkflowError("This comparison is already being processed.", 409)
+            if locked.status == ComparisonStatus.COMPLETED:
+                raise WorkflowError("This comparison has already completed.", 409)
+            locked.status = ComparisonStatus.PROCESSING
+            locked.error_message = ""
+            locked.save(update_fields=["status", "error_message", "updated_at"])
+    except IntegrityError as exc:  # another non-failed comparison for this pair won the race
+        raise WorkflowError("A comparison for these versions is already in progress.", 409) from exc
 
     old_text = comparison.old_document.extracted_content
     new_text = comparison.new_document.extracted_content
@@ -121,6 +124,15 @@ def run_comparison(comparison):
 def retry_comparison(comparison):
     if comparison.status != ComparisonStatus.FAILED:
         raise WorkflowError("Only failed comparisons can be retried.", 409)
+    # A failed row does not block a fresh comparison for the same pair. If one was created since,
+    # retrying the old row would violate the unique constraint, so point the user to the newer one.
+    newer = (
+        Comparison.objects.filter(old_document_id=comparison.old_document_id, new_document_id=comparison.new_document_id)
+        .exclude(status=ComparisonStatus.FAILED)
+        .first()
+    )
+    if newer:
+        raise WorkflowError(f"A newer comparison for these versions already exists (#{newer.pk}). Open it instead.", 409)
     Comparison.objects.filter(pk=comparison.pk).update(retry_count=comparison.retry_count + 1)
     comparison.refresh_from_db()
     return run_comparison(comparison)

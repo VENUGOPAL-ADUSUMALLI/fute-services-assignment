@@ -1,4 +1,6 @@
 """Approval workflow: decisions, alerts, duplicate prevention."""
+import threading
+
 import pytest
 
 from changes.models import ReviewDecision
@@ -74,3 +76,39 @@ def test_change_list_filters_and_counts(api, alpha_reviewer, pending_change):
     assert len(data["results"]) == 1
     assert api(alpha_reviewer).get("/api/changes/?status=APPROVED").data["results"] == []
     assert api(alpha_reviewer).get("/api/changes/?status=BOGUS").status_code == 400
+
+
+def test_invalid_project_filter_is_rejected(api, alpha_reviewer, alpha_marketing, pending_change):
+    assert api(alpha_reviewer).get("/api/changes/?project=abc").status_code == 400
+    assert api(alpha_marketing).get("/api/changes/approved/?project=abc").status_code == 400
+    assert api(alpha_reviewer).get(f"/api/changes/?project={pending_change.comparison.project_id}").status_code == 200
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_approvals_produce_exactly_one_decision(alpha_reviewer, pending_change):
+    """Two reviewers click approve at the same instant: the row lock serialises them, the second gets 409."""
+    from django.db import connection
+
+    from changes.services import WorkflowError, approve_change
+
+    results = []
+    barrier = threading.Barrier(2)
+
+    def worker():
+        try:
+            barrier.wait()
+            approve_change(change_id=pending_change.id, reviewer=alpha_reviewer, comment="race")
+            results.append("ok")
+        except WorkflowError as exc:
+            results.append(exc.status_code)
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(results, key=str) == [409, "ok"]
+    assert ReviewDecision.objects.filter(change=pending_change).count() == 1
+    assert Alert.objects.filter(change=pending_change).count() == 2

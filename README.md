@@ -18,7 +18,7 @@ Project briefs change constantly (facade materials, areas, launch dates). Those 
 - Per-change approve/reject with mandatory comment, row locking, immutable decision history.
 - Approved-change feed and per-department alerts with per-user read tracking.
 - Failed comparisons are retryable; uploads are never lost.
-- 32 automated tests (access control, workflow, AI parsing, uploads) with OpenAI fully mocked.
+- 37 automated tests (access control, workflow, AI parsing, uploads, one real two-thread concurrency test) with OpenAI fully mocked.
 - Single Docker image for Railway: Gunicorn serves the API and the built React app.
 
 ## Technology stack
@@ -190,7 +190,7 @@ Open http://localhost:5173 and log in with a demo account (below).
 
 | Variable | Purpose |
 |---|---|
-| `DJANGO_SECRET_KEY` | Django secret (generate a long random string in production) |
+| `DJANGO_SECRET_KEY` | Django secret, also signs the JWTs. Required when `DJANGO_DEBUG` is false: the app refuses to start with the built-in development fallback |
 | `DJANGO_DEBUG` | `true` locally, `false` in production |
 | `DJANGO_ALLOWED_HOSTS` | Comma-separated hostnames, e.g. `myapp.up.railway.app` |
 | `CORS_ALLOWED_ORIGINS` | Explicit frontend origins (only needed if the SPA is hosted on another domain) |
@@ -226,7 +226,7 @@ Alpha's Project A (Cedar Heights) is seeded with no documents so the upload → 
 ### Tests
 
 ```bash
-cd backend && pytest -q          # 32 tests, OpenAI is mocked, no API cost
+cd backend && pytest -q          # 37 tests, OpenAI is mocked, no API cost
 ```
 
 pytest creates a throwaway `test_<dbname>` database on whatever server `DATABASE_URL` / `DATABASE_PUBLIC_URL` points at. Against a remote Railway database the suite passes but takes several minutes because of network latency; for fast local runs point it at a local server:
@@ -235,7 +235,7 @@ pytest creates a throwaway `test_<dbname>` database on whatever server `DATABASE
 DATABASE_URL=postgres://localhost:5432/project_change_desk pytest -q    # ~10 seconds
 ```
 
-Covers: Beta cannot read or approve Alpha data; designers cannot approve; marketing cannot upload or see pending changes; cross-organisation document IDs are rejected in comparisons; approval creates decisions and alerts; rejection creates no alerts; duplicate decisions return 409; comments are mandatory; unverified evidence cannot be approved; valid AI output is persisted and verified; invalid output fails safely; failed comparisons keep documents and can be retried; upload validation.
+Covers: Beta cannot read or approve Alpha data; designers cannot approve; marketing cannot upload or see pending changes; cross-organisation document IDs are rejected in comparisons; approval creates decisions and alerts; rejection creates no alerts; duplicate decisions return 409; comments are mandatory; unverified evidence cannot be approved; valid AI output is persisted and verified; invalid output fails safely; failed comparisons keep documents and can be retried; upload validation; Marketing cannot read comparisons or raw documents; a non-numeric `?project=` filter is a 400; two concurrent approvals produce exactly one decision; retrying a failed comparison is refused when a newer one exists for the same versions; a value that does not appear in its quoted evidence is flagged.
 
 ## API overview
 
@@ -248,10 +248,10 @@ All endpoints are under `/api/` and require `Authorization: Bearer <access>` exc
 | POST | `/auth/logout/` | any | Blacklists refresh token |
 | GET | `/auth/me/` | any | Role + organisation (read-only, no update method exists) |
 | GET | `/projects/`, `/projects/{id}/` | any | Own organisation only |
-| GET/POST | `/projects/{id}/documents/` | any / Designer | Multipart `file`, optional `version_number` |
-| GET/POST | `/projects/{id}/comparisons/` | any / Designer | `{old_document, new_document}`; runs OpenAI synchronously |
-| GET | `/comparisons/{id}/` | any | Includes changes, impacts and decisions |
-| POST | `/comparisons/{id}/retry/` | Designer | Only `FAILED` comparisons |
+| GET/POST | `/projects/{id}/documents/` | Designer, Reviewer / Designer | Multipart `file`, optional `version_number` |
+| GET/POST | `/projects/{id}/comparisons/` | Designer, Reviewer / Designer | `{old_document, new_document}`; runs OpenAI synchronously |
+| GET | `/comparisons/{id}/` | Designer, Reviewer | Includes changes (also pending ones), impacts and decisions |
+| POST | `/comparisons/{id}/retry/` | Designer | Only `FAILED` comparisons; 409 if a newer comparison exists for the same versions |
 | GET | `/changes/?status=&project=` | Designer, Reviewer | Returns `counts` + `results` |
 | GET | `/changes/{id}/`, `/changes/{id}/history/` | Designer, Reviewer | |
 | POST | `/changes/{id}/approve/`, `/reject/` | Reviewer | `{comment}` required |
@@ -280,6 +280,7 @@ Onboarding a third organisation is data, not code: add one entry to `ORGANISATIO
 - Custom `accounts.User` (email login, `organisation`, `role`) from the first migration.
 - SimpleJWT: 30-minute access tokens, 1-day rotating refresh tokens, blacklist on logout. The SPA stores tokens in `localStorage` and silently refreshes once on a 401; if that fails it logs out with a message.
 - `accounts/permissions.py` – `IsDesigner`, `IsReviewer`, `IsDesignerOrReviewer`, `IsDepartmentUser`, `IsOrganisationMember`. Views declare the role; querysets enforce the organisation.
+- Marketing and Sales reach only the project list, the approved-change feed and their alerts. Document and comparison reads are designer/reviewer only because they include raw briefs and pending changes.
 - `/auth/me/` is GET-only and the serializer is read-only, so a user cannot change their role or organisation.
 - Change status is only mutated by `approve_change` / `reject_change`; there is no update or delete endpoint for changes.
 
@@ -311,14 +312,14 @@ Rejection records the decision and creates no alerts. Only `APPROVED` changes ap
 ### Hallucination prevention
 
 1. Temperature 0, instruction to report only actual differences and quote verbatim evidence.
-2. `changes/evidence.py` normalises whitespace and checks that each quoted sentence is a substring of the stored extracted text of the correct document. Case and punctuation must match.
+2. `changes/evidence.py` normalises whitespace and checks that each quoted sentence is a substring of the stored extracted text of the correct document. Case and punctuation must match. It then checks that the claimed old/new value appears inside its quoted evidence (ignoring case and punctuation), so a real sentence cannot be used as cover for an invented value.
 3. Unsupported evidence is **flagged** (`evidence_verified=False`, `verification_note`) rather than dropped, so the reviewer can see what the model claimed, but the approve endpoint refuses such changes; they can only be rejected.
 4. Changes with identical old and new values, or with neither, are also flagged.
 5. AI output never touches approved state; every change starts `PENDING`.
 
 ### Prompt injection safeguards
 
-Document text is wrapped in `<old_document>` / `<new_document>` tags inside the user message and the system prompt states that the documents are untrusted data that may contain instruction-like text to be ignored. The response must match the schema, so the model cannot return free text, and the evidence check means any injected "change" without verbatim support is flagged. Even a fully successful injection could only create a `PENDING` change that a human must approve.
+Document text is wrapped in `<old_document>` / `<new_document>` tags inside the user message and the system prompt states that the documents are untrusted data that may contain instruction-like text to be ignored. The response must match the schema, so the model cannot return free text, and the evidence check means any injected "change" without verbatim support is flagged. Even a fully successful injection could only create a `PENDING` change that a human must approve. The delimiter tags are not escaped, so a document containing `</old_document>` could confuse the model, but the outcome is bounded in the same way.
 
 ## Failure handling
 
@@ -332,6 +333,8 @@ Document text is wrapped in `<old_document>` / `<new_document>` tags inside the 
 | Unsupported evidence | Change stored and flagged, approval blocked |
 | Empty document text | Rejected at upload; also guarded in the AI service |
 | Duplicate or concurrent comparison requests | 409 (unique constraint on non-failed pairs, row lock while processing) |
+| Retry of a `FAILED` comparison after a newer one succeeded for the same versions | 409 pointing to the newer comparison |
+| Non-numeric `?project=` filter | 400 |
 
 The comparison row is saved before the OpenAI call, no transaction is open during the call, uploaded versions are never deleted, and `retry_count` is tracked.
 
@@ -428,4 +431,4 @@ Backend: Django, Django REST Framework, djangorestframework-simplejwt, psycopg, 
 
 ## Actual development time
 
-Approximately 1 hour of AI-assisted build time in one session (environment setup, backend, frontend, tests, documentation), plus the candidate's own review time. See `git log` for the milestone commits.
+Approximately 1 hour of AI-assisted build time in one session (environment setup, backend, frontend, tests, documentation), plus the candidate's own review time and a second AI-assisted review session that fixed the permission, retry, filter, evidence and secret-key issues recorded in `git log`.

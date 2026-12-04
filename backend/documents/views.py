@@ -3,7 +3,7 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import IsDesigner, IsOrganisationMember
+from accounts.permissions import IsDesigner, IsDesignerOrReviewer
 from projects.selectors import get_project_for_user
 
 from .extraction import DocumentValidationError
@@ -13,12 +13,13 @@ from .services import create_document_version
 
 
 class ProjectDocumentsView(APIView):
-    """GET lists version history; POST (designers only) uploads a new version."""
+    """GET (designers and reviewers) lists version history; POST (designers only) uploads a new version.
+    Marketing and Sales work from the approved-change feed and alerts, not from the raw briefs."""
 
     parser_classes = [MultiPartParser, FormParser]
 
     def get_permissions(self):
-        return [IsDesigner()] if self.request.method == "POST" else [IsOrganisationMember()]
+        return [IsDesigner()] if self.request.method == "POST" else [IsDesignerOrReviewer()]
 
     def get(self, request, project_id):
         project = get_project_for_user(request.user, project_id)

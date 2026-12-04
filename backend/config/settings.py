@@ -9,6 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -27,6 +28,10 @@ def env_list(name, default=""):
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "insecure-dev-only-key-change-me")
 DEBUG = env_bool("DJANGO_DEBUG", False)
+# The secret key also signs every JWT. With the known fallback anyone could mint tokens, so refuse to
+# start outside DEBUG mode rather than run insecurely.
+if not DEBUG and SECRET_KEY == "insecure-dev-only-key-change-me":
+    raise ImproperlyConfigured("DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is false.")
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 
 INSTALLED_APPS = [
@@ -132,11 +137,15 @@ SIMPLE_JWT = {
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS", "")
 
-# Railway sets RAILWAY_PUBLIC_DOMAIN on the deployed service; trust it and Railway's health-check host
-# automatically so no manual host configuration is needed after "Generate Domain".
+# Railway: RAILWAY_ENVIRONMENT is always set inside a Railway container, so trust Railway-generated
+# domains (*.up.railway.app) and Railway's health-check host automatically. RAILWAY_PUBLIC_DOMAIN only
+# exists for containers started after "Generate Domain", so it is added as well when present.
+if os.environ.get("RAILWAY_ENVIRONMENT"):
+    ALLOWED_HOSTS += [".up.railway.app", "healthcheck.railway.app"]
+    CSRF_TRUSTED_ORIGINS.append("https://*.up.railway.app")
 RAILWAY_PUBLIC_DOMAIN = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "")
 if RAILWAY_PUBLIC_DOMAIN:
-    ALLOWED_HOSTS += [RAILWAY_PUBLIC_DOMAIN, "healthcheck.railway.app"]
+    ALLOWED_HOSTS.append(RAILWAY_PUBLIC_DOMAIN)
     CSRF_TRUSTED_ORIGINS.append(f"https://{RAILWAY_PUBLIC_DOMAIN}")
 
 # Production hardening when running behind Railway's TLS proxy.

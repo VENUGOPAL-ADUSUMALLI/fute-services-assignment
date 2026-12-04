@@ -26,7 +26,7 @@ Demo: log in as Beta Reviewer, call `GET /api/projects/1/` (Alpha's project) →
 
 - `accounts.models.Role` has four values. The custom user has one role and one organisation.
 - `accounts/permissions.py` has small permission classes (`IsDesigner`, `IsReviewer`, `IsDesignerOrReviewer`, `IsDepartmentUser`, `IsOrganisationMember`) that check `user.role in allowed_roles`.
-- Each view sets `permission_classes`; views that mix read and write (documents, comparisons) override `get_permissions()` so GET is open to the organisation and POST is designer-only.
+- Each view sets `permission_classes`; views that mix read and write (documents, comparisons) override `get_permissions()` so GET is for designers and reviewers and POST is designer-only. Marketing and Sales only use the project list, the approved feed and alerts, so they never see raw briefs or pending changes.
 - Users cannot edit their own role or organisation: `/api/auth/me/` is GET-only and `UserSerializer` is read-only.
 - The frontend hides controls by role for convenience (`ProtectedRoute`, sidebar), but every rule is also enforced on the server.
 
@@ -40,12 +40,13 @@ Three layers in `changes/services.py`:
 2. `ReviewDecision.change` is a `OneToOneField`, so even a bug in the service could not insert a second decision.
 3. `Alert` has a unique constraint on `(change, department)` and is created with `get_or_create`.
 
-Test: `test_duplicate_approval_is_prevented` in `backend/tests/test_workflow.py`.
+Tests: `test_duplicate_approval_is_prevented` (sequential) and `test_concurrent_approvals_produce_exactly_one_decision` (two real threads, `transaction=True`) in `backend/tests/test_workflow.py`.
 
 ## 5. How hallucinations are detected
 
 - The prompt requires verbatim evidence sentences from each document.
 - `changes/evidence.py::verify_change` normalises whitespace and checks that the quoted evidence is a substring of the stored `extracted_content` of the right document. Case matters. Added/removed fields may have evidence on one side only, but a value without evidence is unsupported.
+- `value_in_evidence` then checks that the claimed value itself appears inside the quoted sentence (ignoring case and punctuation). Quoting the real sentence "Entrance facade: limestone." as evidence for an invented old value "marble" is flagged.
 - Unsupported changes are saved with `evidence_verified=False` and a `verification_note`, shown with a red "unverified evidence" tag, and `approve_change` refuses them with 400. The reviewer can only reject them.
 - The response is also constrained by the Pydantic schema: unknown departments or missing fields fail validation before persistence.
 
@@ -57,7 +58,7 @@ Test: `test_valid_ai_output_is_persisted_and_evidence_verified` (includes a fabr
 2. `run_comparison` sets PROCESSING in a short transaction, then calls OpenAI with `timeout=OPENAI_TIMEOUT_SECONDS` and `max_retries=0`, with **no database transaction open**.
 3. `openai.APITimeoutError` is caught and mapped to `AIComparisonError("timeout", ...)`.
 4. The row is updated to FAILED with `error_message="[timeout] The AI request timed out. Please retry."`.
-5. The API still returns 201 with the FAILED comparison; the UI shows the error and a Retry button (designers only). `POST /api/comparisons/{id}/retry/` increments `retry_count` and runs again.
+5. The API still returns 201 with the FAILED comparison; the UI shows the error and a Retry button (designers only). `POST /api/comparisons/{id}/retry/` increments `retry_count` and runs again. If a newer comparison for the same two versions already succeeded, the retry is refused with 409 and the message names that comparison (a failed row never blocks a fresh run, so this situation is legitimate).
 6. Uploaded documents are untouched. Diagnose with the server log line `Comparison <id> failed: timeout - ...`.
 
 ## 7. How the application can support 100 organisations
@@ -116,8 +117,8 @@ Test: `test_valid_ai_output_is_persisted_and_evidence_verified` (includes a fabr
 
 **15–20 min: security**
 1. Log in as `beta.reviewer@example.com`. Only Project B is listed. Paste `/projects/1` into the URL bar → not found. With the Beta token call `GET /api/projects/1/` and `POST /api/changes/<id>/approve/` → 404.
-2. As Alpha Designer call `POST /api/changes/<id>/approve/` → 403. As Alpha Marketing call `GET /api/changes/?status=PENDING` → 403.
-3. Mention `pytest` output: 32 tests, run them live if time allows.
+2. As Alpha Designer call `POST /api/changes/<id>/approve/` → 403. As Alpha Marketing call `GET /api/changes/?status=PENDING` and `GET /api/comparisons/<id>/` → 403.
+3. Mention `pytest` output: 37 tests, run them live if time allows.
 
 **20–25 min: live change (examples the interviewer may pick)**
 - New status filter: `ChangeListView.get` already validates against `ChangeStatus.values`; adding `?department=` is a one-line `qs.filter(impacts__department=...)`.
@@ -130,7 +131,7 @@ Test: `test_valid_ai_output_is_persisted_and_evidence_verified` (includes a fabr
 
 ## Discussion question quick answers
 
-- **Where are API keys stored?** Environment variables (`backend/.env` locally, Railway variables in production), read once in `config/settings.py`, used only in `changes/ai_service.py`. Never in the repository, the frontend, logs or error responses.
+- **Where are API keys stored?** Environment variables (`backend/.env` locally, Railway variables in production), read once in `config/settings.py`, used only in `changes/ai_service.py`. Never in the repository, the frontend, logs or error responses. `DJANGO_SECRET_KEY` also signs the JWTs, so `config/settings.py` refuses to start outside DEBUG mode if it is missing.
 - **What if the AI invents a change?** It is stored but flagged as unverified, cannot be approved, and is visible to the reviewer with the model's claimed evidence.
 - **How is approval bypass prevented?** Only `ChangeApproveView` (reviewer role, same organisation) can change status, through a locked transaction; there is no CRUD endpoint for changes; decisions are one-to-one.
 - **Estimating and limiting cost?** Token counts are stored per comparison; the README gives the formula; one non-failed comparison per version pair, size limits and designer-only triggering bound usage.
