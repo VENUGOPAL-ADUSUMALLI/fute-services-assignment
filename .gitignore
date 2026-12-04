@@ -25,3 +25,6 @@ npm-debug.log*
 .vscode/
 .DS_Store
 /docs
+
+# Private submission note with demo credentials (never commit)
+SUBMISSION.md
