@@ -27,5 +27,5 @@ npm-debug.log*
 /docs
 
 # Private submission note with demo credentials (never commit)
-SUBMISSION.*
+SUBMISSION*
 Project_Change_Desk_Submission.pdf
