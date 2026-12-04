@@ -374,20 +374,25 @@ Railway sets `RAILWAY_PUBLIC_DOMAIN` and `PORT` itself. The app trusts that doma
 4. **Settings → Networking → Generate Domain**. Wait for the deployment to turn green (the health check must pass).
 5. Open `https://<domain>/api/health/` → `{"status":"ok","database":"ok"}`, then log in at `https://<domain>/`.
 
-### Option B: deploy from this directory with the Railway CLI
+### Option B: deploy from this directory with the Railway CLI (verified against CLI 5.77)
 
 ```bash
-brew install railway            # or: npm i -g @railway/cli
-railway login                   # one-time browser login
-railway link                    # choose the project that holds the PostgreSQL service
-railway add --service web       # create the web service (or create "Empty Service" in the dashboard)
-railway service web             # make it the linked service for the commands below
-railway variables --set "DJANGO_SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(50))')" \
-  --set DJANGO_DEBUG=false --set OPENAI_MODEL=gpt-4o-mini --set OPENAI_TIMEOUT_SECONDS=30 \
-  --set 'DATABASE_URL=${{Postgres.DATABASE_URL}}' --set OPENAI_API_KEY=<your-key>
-railway up                      # uploads the directory, builds the Dockerfile on Railway, deploys
-railway domain                  # generates the public domain
+brew install railway                       # or: npm i -g @railway/cli
+railway login                              # one-time browser login
+railway link                               # choose the project that already holds the PostgreSQL service
+railway service list                       # note the PostgreSQL service name (usually "Postgres")
+railway add --service web                  # create an empty service called "web"
+railway service link web                   # make "web" the linked service for the commands below
+railway variable set --skip-deploys \
+  "DJANGO_SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(50))')" \
+  DJANGO_DEBUG=false OPENAI_MODEL=gpt-4o-mini OPENAI_TIMEOUT_SECONDS=30 \
+  'DATABASE_URL=${{Postgres.DATABASE_URL}}' OPENAI_API_KEY=<your-key-unquoted>
+railway up --ci                            # uploads this directory, builds the Dockerfile on Railway, streams the build
+railway domain                             # generates the public https://<name>.up.railway.app domain
+railway service logs                       # if the health check fails, read the start-up log here
 ```
+
+`railway up` honours `.gitignore`, so `.env`, `.venv` and `node_modules` are never uploaded; the frontend is built inside the Docker build.
 
 ### Seeding and operations
 
