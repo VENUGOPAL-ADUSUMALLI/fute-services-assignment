@@ -96,6 +96,7 @@ Prerequisites: Python 3.12+, Node 20+, PostgreSQL 14+.
 ```bash
 # 1. Clone and create the environment file
 cp .env.example backend/.env           # then edit DATABASE_URL, OPENAI_API_KEY, DEMO_PASSWORD
+                                        # (a .env in the repository root is read as well)
 
 # 2. Backend
 python3 -m venv .venv && source .venv/bin/activate
