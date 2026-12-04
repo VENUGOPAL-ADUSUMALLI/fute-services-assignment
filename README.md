@@ -180,22 +180,3 @@ Model: `gpt-4o-mini` via the official OpenAI Python SDK, temperature 0, one sync
 ## Deployment
 
 One Railway web service built from the `Dockerfile` (Node builds the React app, Gunicorn serves the API and the build through WhiteNoise) plus Railway PostgreSQL. Uploaded files are stored in PostgreSQL, so the ephemeral container filesystem is not an issue, and they are never served publicly. Set `DATABASE_URL`, `DJANGO_SECRET_KEY`, `DJANGO_DEBUG=false`, `OPENAI_API_KEY`, `OPENAI_MODEL` and `OPENAI_TIMEOUT_SECONDS` on the web service; Railway's generated domain and health-check host are trusted automatically, migrations run on every container start and `/api/health/` is the health check.
-
-## Known limitations
-
-- Comparison runs synchronously in the request (bounded by the timeout); a queue would be needed for large documents.
-- The approved feed does not merge or resolve conflicting approved values for the same field.
-- Evidence verification is exact-match after whitespace normalisation, so a model that lightly paraphrases will produce flagged changes (safe, but needs a re-run).
-- Only `.txt` and text-based PDF; no OCR, BIM or CAD.
-- Alerts are in-app only; no email or push.
-- Tokens are stored in `localStorage` for simplicity (httpOnly cookies would be stronger against XSS).
-- Projects are created through the admin or seed command, not through the API.
-- Mock mode produces a naive sentence diff with no departmental impacts and is clearly labelled in the UI.
-
-## Disclosures
-
-**AI assistance.** This implementation was generated with Claude (Anthropic) acting as an AI coding assistant in a single supervised session, following a detailed specification written by the candidate. All code, tests and documentation in the initial commits were produced by the AI assistant; the candidate reviewed, ran and directed the work. No code was manually hand-written by the candidate in those commits.
-
-**Third-party code.** Backend: Django, Django REST Framework, djangorestframework-simplejwt, psycopg, openai, pydantic, pypdf, dj-database-url, django-cors-headers, whitenoise, python-dotenv, gunicorn, pytest, pytest-django. Frontend: React, React DOM, React Router, Axios, Lucide React, Vite, @vitejs/plugin-react, Tailwind CSS, @tailwindcss/vite. All are open source (MIT/BSD-style licences). No other third-party code was copied in.
-
-**Development time.** Approximately 1 hour of AI-assisted build time in one session (environment setup, backend, frontend, tests, documentation), plus the candidate's own review time and a second AI-assisted review session that fixed the permission, retry, filter, evidence and secret-key issues recorded in `git log`.
