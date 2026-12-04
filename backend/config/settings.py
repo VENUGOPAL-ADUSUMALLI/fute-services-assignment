@@ -78,14 +78,14 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
-# PostgreSQL via DATABASE_URL (Railway provides this automatically).
-DATABASES = {
-    "default": dj_database_url.config(
-        default="postgres://localhost:5432/project_change_desk",
-        conn_max_age=60,
-        conn_health_checks=True,
-    )
-}
+# PostgreSQL. Railway injects DATABASE_URL (private network) on linked services and also exposes
+# DATABASE_PUBLIC_URL for connecting from outside Railway (e.g. local development against the hosted DB).
+DATABASE_URL = (
+    os.environ.get("DATABASE_URL")
+    or os.environ.get("DATABASE_PUBLIC_URL")
+    or "postgres://localhost:5432/project_change_desk"
+)
+DATABASES = {"default": dj_database_url.parse(DATABASE_URL, conn_max_age=60, conn_health_checks=True)}
 
 AUTH_USER_MODEL = "accounts.User"
 

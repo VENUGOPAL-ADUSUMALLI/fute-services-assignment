@@ -125,6 +125,7 @@ Open http://localhost:5173 and log in with a demo account (below).
 | `CORS_ALLOWED_ORIGINS` | Explicit frontend origins (only needed if the SPA is hosted on another domain) |
 | `CSRF_TRUSTED_ORIGINS` | `https://myapp.up.railway.app` in production (admin site) |
 | `DATABASE_URL` | PostgreSQL URL, injected automatically by Railway |
+| `DATABASE_PUBLIC_URL` | Fallback used when `DATABASE_URL` is unset, e.g. Railway's public URL for local development |
 | `OPENAI_API_KEY` | Server-side only, never shipped to the browser |
 | `OPENAI_MODEL` | Default `gpt-4o-mini` (any model that supports Structured Outputs) |
 | `OPENAI_TIMEOUT_SECONDS` | Bounded timeout for the synchronous comparison call (default 30) |
@@ -152,6 +153,12 @@ Alpha's Project A (Cedar Heights) is seeded with no documents so the upload → 
 
 ```bash
 cd backend && pytest -q          # 32 tests, OpenAI is mocked, no API cost
+```
+
+pytest creates a throwaway `test_<dbname>` database on whatever server `DATABASE_URL` / `DATABASE_PUBLIC_URL` points at. Against a remote Railway database the suite passes but takes several minutes because of network latency; for fast local runs point it at a local server:
+
+```bash
+DATABASE_URL=postgres://localhost:5432/project_change_desk pytest -q    # ~10 seconds
 ```
 
 Covers: Beta cannot read or approve Alpha data; designers cannot approve; marketing cannot upload or see pending changes; cross-organisation document IDs are rejected in comparisons; approval creates decisions and alerts; rejection creates no alerts; duplicate decisions return 409; comments are mandatory; unverified evidence cannot be approved; valid AI output is persisted and verified; invalid output fails safely; failed comparisons keep documents and can be retried; upload validation.
@@ -256,11 +263,11 @@ The comparison row is saved before the OpenAI call, no transaction is open durin
 
 ## Approximate OpenAI cost
 
-Per comparison of the sample briefs with `gpt-4o-mini`: roughly 550 input tokens (system prompt + both documents + schema overhead) and 250–400 output tokens.
+Measured on a real run of the sample briefs with `gpt-4o-mini` (`gpt-4o-mini-2024-07-18`): 864 input tokens (system prompt + both documents + schema overhead) and 345 output tokens for three detected changes.
 
 ```
 cost = input_tokens / 1,000,000 × input_price + output_tokens / 1,000,000 × output_price
-     ≈ 550 / 1e6 × $0.15 + 350 / 1e6 × $0.60 ≈ $0.0003 per comparison
+     ≈ 864 / 1e6 × $0.15 + 345 / 1e6 × $0.60 ≈ $0.00034 per comparison (≈ 3,000 comparisons per $1)
 ```
 
 Pricing of $0.15 / $0.60 per million input/output tokens for `gpt-4o-mini` is **unverified** at the time of writing; check https://platform.openai.com/pricing. Actual token usage is stored on every `Comparison` (`input_tokens`, `output_tokens`, `model_name`) so real spend can be summed from the database. Usage is bounded by: synchronous calls only from designers, one non-failed comparison per version pair, document size limits, and a per-request timeout.
@@ -278,7 +285,7 @@ The repository contains a multi-stage `Dockerfile` (Node builds the SPA, Python 
 
 Uploaded files live in PostgreSQL, so the ephemeral container filesystem is not a problem. Files are never served publicly; only extracted text is returned to authenticated members of the owning organisation. CORS is not required because the SPA and API share one origin; if you host the frontend separately, set `VITE_API_BASE_URL` at build time and `CORS_ALLOWED_ORIGINS` on the backend.
 
-Deployment status for this submission: **pending** – no Railway CLI or project access was available in the development environment, so deployment was prepared and verified locally (Docker build steps mirror the local `npm run build` + `collectstatic` run) but not executed.
+Deployment status for this submission: the Railway **PostgreSQL** service is provisioned, migrated and seeded (the application was verified end to end against it, including a real OpenAI comparison). The **web service** deployment is still pending: no Railway CLI or project access was available in the development environment, so the Docker build and the steps above have not yet been executed on Railway.
 
 ## Known limitations
 
