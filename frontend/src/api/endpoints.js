@@ -8,6 +8,7 @@ export const authApi = {
 
 export const projectsApi = {
   list: () => client.get("/projects/").then((r) => r.data),
+  create: (name, description) => client.post("/projects/", { name, description }).then((r) => r.data),
   get: (id) => client.get(`/projects/${id}/`).then((r) => r.data),
   documents: (id) => client.get(`/projects/${id}/documents/`).then((r) => r.data),
   upload: (id, file, versionNumber) => {

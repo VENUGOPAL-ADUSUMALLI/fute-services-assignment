@@ -34,7 +34,7 @@ project-change-desk/
 │   ├── src/pages/         # Login, Designer, Project, Comparison, Reviewer, Department dashboards
 │   ├── src/routes/        # role-based protected routes
 │   └── package.json       # lockfile committed
-├── sample_data/           # the three synthetic briefs from the assessment
+├── sample_data/           # synthetic briefs: the three from the assessment plus extra versions for longer demos
 ├── Dockerfile             # Node build stage + Python/Gunicorn stage
 ├── railway.json           # Railway build and health-check settings
 ├── .env.example           # every environment variable name
@@ -112,7 +112,7 @@ npm ci
 npm run dev                             # http://localhost:5173, /api is proxied to Django
 ```
 
-`seed_demo` creates the Alpha Designer, Alpha Reviewer, Alpha Marketing, Alpha Sales and Beta Reviewer accounts with the password from `DEMO_PASSWORD` (if it is empty a random one is generated and printed once). Alpha's project starts with no documents so the upload → compare → review flow can be demonstrated with the files in `sample_data/`.
+`seed_demo` creates the Alpha Designer, Alpha Reviewer, Alpha Marketing, Alpha Sales and Beta Reviewer accounts with the password from `DEMO_PASSWORD` (if it is empty a random one is generated and printed once). Alpha's project starts with no documents so the upload → compare → review flow can be demonstrated with the files in `sample_data/`. Upload `alpha_project_a_v1.txt` to `v4.txt` in order: each step changes a few values, v3 adds fields and v4 removes one, so every case (changed, added, removed) appears. The first sentence of every brief is the original assessment data; the rest adds site, amenity, timeline and sales facts in the same one-fact-per-sentence style.
 
 ## Environment variables
 
@@ -149,6 +149,7 @@ All endpoints are under `/api/` and need `Authorization: Bearer <access>` except
 | POST | `/auth/logout/` | any | Blacklists refresh token |
 | GET | `/auth/me/` | any | Role + organisation (read-only, no update method exists) |
 | GET | `/projects/`, `/projects/{id}/` | any | Own organisation only |
+| POST | `/projects/` | Designer | `{name, description}`; created in the caller's organisation, name unique per organisation |
 | GET/POST | `/projects/{id}/documents/` | Designer, Reviewer / Designer | Multipart `file`, optional `version_number` |
 | GET/POST | `/projects/{id}/comparisons/` | Designer, Reviewer / Designer | `{old_document, new_document}`; runs OpenAI synchronously |
 | GET | `/comparisons/{id}/` | Designer, Reviewer | Includes changes (also pending ones), impacts and decisions |
