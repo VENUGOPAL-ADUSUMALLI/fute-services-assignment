@@ -6,6 +6,16 @@ import { errorMessage } from "../api/client.js";
 import ErrorMessage from "../components/ErrorMessage.jsx";
 import { homeForRole } from "../routes/roles.js";
 
+// Seeded by `python manage.py seed_demo`; one click fills the form so the demo flow is quick.
+const DEMO_PASSWORD = "DemoPass123!";
+const DEMO_ACCOUNTS = [
+  { label: "Alpha Designer", email: "alpha.designer@example.com" },
+  { label: "Alpha Reviewer", email: "alpha.reviewer@example.com" },
+  { label: "Alpha Marketing", email: "alpha.marketing@example.com" },
+  { label: "Alpha Sales", email: "alpha.sales@example.com" },
+  { label: "Beta Reviewer", email: "beta.reviewer@example.com" },
+];
+
 export default function LoginPage() {
   const { user, login, sessionMessage } = useAuth();
   const navigate = useNavigate();
@@ -25,6 +35,12 @@ export default function LoginPage() {
     } catch (err) {
       setError(err?.response?.status === 401 ? "Invalid email or password." : errorMessage(err));
     } finally { setBusy(false); }
+  };
+
+  const fillDemo = (account) => {
+    setEmail(account.email);
+    setPassword(DEMO_PASSWORD);
+    setError("");
   };
 
   return (
@@ -52,6 +68,16 @@ export default function LoginPage() {
             {busy && <Loader2 className="h-4 w-4 animate-spin" />} {busy ? "Signing in…" : "Log in"}
           </button>
         </form>
+        <div className="mt-6 border-t border-slate-200 pt-4">
+          <p className="label">Demo accounts</p>
+          <div className="flex flex-wrap gap-2">
+            {DEMO_ACCOUNTS.map((account) => (
+              <button key={account.email} type="button" onClick={() => fillDemo(account)} className="btn-secondary px-2.5 py-1.5 text-xs">
+                {account.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );
