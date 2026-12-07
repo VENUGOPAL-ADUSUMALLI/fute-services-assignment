@@ -176,7 +176,17 @@ Status codes: 400 validation / workflow rule, 401 missing or expired token, 403 
 
 ## AI usage and cost
 
-Model: `gpt-4o-mini` via the official OpenAI Python SDK, temperature 0, one synchronous call per comparison. A real run on the sample briefs used 864 input and 345 output tokens. With list prices of $0.15 / $0.60 per million input / output tokens (unverified, check https://platform.openai.com/pricing) that is about $0.00034 per comparison. Token usage is stored on every `Comparison` row so real spend can be summed.
+Model: `gpt-4o-mini` via the official OpenAI Python SDK, temperature 0, one synchronous call per comparison. Every response's `usage` block is stored on the `Comparison` row (`input_tokens`, `output_tokens`), so real spend can be summed at any time.
+
+A real run on the sample briefs used 864 input and 345 output tokens. Prices are quoted per million tokens, so the cost is `tokens_used × (price ÷ 1 000 000)`. With list prices of $0.15 per million input tokens and $0.60 per million output tokens (unverified, check https://platform.openai.com/pricing):
+
+| Part | Tokens | Calculation | Cost |
+|---|---|---|---|
+| Input | 864 | 864 × (0.15 ÷ 1 000 000) | $0.000130 |
+| Output | 345 | 345 × (0.60 ÷ 1 000 000) | $0.000207 |
+| Total | | | ≈ $0.00034 per comparison |
+
+Uploads are capped at 20 000 extracted characters (roughly 5 000 tokens) per document, so even the largest comparison stays well under one cent. A retry is a new call and is counted again.
 
 ## Deployment
 
